@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Dual-Clock Async FIFO (CDC) — Project &amp; Interview Guide</title>
+<style>
+  @page { size: A4 portrait; margin: 14mm 14mm 16mm 14mm; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1f2430; background: #ffffff; margin: 0; font-size: 9.8pt; line-height: 1.48; }
+  .hero { background: #162432; color: #fff; padding: 18px 22px; border-radius: 8px; margin-bottom: 14px; border-left: 6px solid #2ab79a; }
+  .hero h1 { margin: 0 0 4px 0; font-size: 19pt; letter-spacing: 0.2px; }
+  .hero .sub { color: #b7d7d0; font-size: 9.5pt; }
+  .badges { margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .badge { background: #1f3c47; color: #8af0da; padding: 2px 8px; border-radius: 12px; font-size: 8pt; font-weight: 600; }
+  h2 { font-size: 12.2pt; color: #13303d; border-bottom: 2px solid #2ab79a; padding-bottom: 3px; margin: 14px 0 7px 0; }
+  p { margin: 4px 0 6px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 10px 0; font-size: 8.8pt; }
+  th, td { border: 1px solid #d2dde0; padding: 5px 7px; text-align: left; vertical-align: top; }
+  th { background: #eaf6f3; color: #14363d; font-weight: 600; }
+  code { font-family: Consolas, monospace; font-size: 8.6pt; background: #f1f6f5; padding: 1px 4px; border-radius: 3px; color: #163b38; }
+  .diagram-box { background: #f7fbfa; border: 1px solid #cfe3df; border-radius: 6px; padding: 10px; margin: 6px 0 10px 0; text-align: center; }
+  .issue { background: #fff6f6; border: 1px solid #f0c2c2; border-left: 5px solid #d64545; border-radius: 5px; padding: 8px 11px; margin: 7px 0; }
+  .issue .tag { color: #b52b2b; font-weight: 700; font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.4px; }
+  .fix { background: #f2fbf5; border: 1px solid #bde5c8; border-left: 5px solid #2e9e54; border-radius: 5px; padding: 8px 11px; margin: 7px 0; }
+  .fix .tag { color: #1d753b; font-weight: 700; font-size: 8.5pt; text-transform: uppercase; letter-spacing: 0.4px; }
+  .qa { background: #f2f9f8; border: 1px solid #cbe4df; border-radius: 5px; padding: 7px 11px; margin: 6px 0; }
+  .qa strong { color: #15453f; }
+  .page-break { page-break-before: always; break-before: page; }
+  ol, ul { margin: 4px 0 6px 18px; padding: 0; }
+  li { margin-bottom: 3px; }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <h1>Dual-Clock Async FIFO — Safe CDC Design</h1>
+  <div class="sub">Gray-Code Pointers &bull; 2-FF Synchronizers &bull; Reset Synchronizers &bull; DE10-Lite Hardware BIST (50 MHz &harr; 12.5 MHz)</div>
+  <div class="badges">
+    <span class="badge">Clock Domain Crossing</span>
+    <span class="badge">Gray Code (1-bit step)</span>
+    <span class="badge">14 Sync Chains</span>
+    <span class="badge">66/66 ModelSim PASS</span>
+    <span class="badge">355 LEs (&lt;1%)</span>
+  </div>
+</div>
+
+<h2>1. Project Overview</h2>
+<p>This project implements a parameterized <strong>asynchronous (dual-clock) FIFO</strong> (Cummings architecture, default <code>8 × 8-bit</code>) that safely transfers data between two completely unrelated clock domains (<code>wr_clk</code> and <code>rd_clk</code>). On the DE10-Lite, a built-in self-test (BIST) continuously streams incrementing bytes from a <strong><code>50 MHz</code> write domain</strong> to a <strong><code>12.5 MHz</code> read domain</strong> with real-time error counting — plus a slow visual mode to watch fill/drain, <code>FULL</code>, and <code>EMPTY</code> flags live on LEDs and 7-segment displays.</p>
+
+<h2>2. CDC Architecture &amp; Block Diagram</h2>
+<div class="diagram-box">
+<svg viewBox="0 0 700 198" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial, sans-serif">
+  <defs><marker id="ar" markerWidth="7" markerHeight="5" refX="6" refY="2.5" orient="auto"><polygon points="0 0,7 2.5,0 5" fill="#2c4a52"/></marker></defs>
+  <!-- Domain backgrounds -->
+  <rect x="8" y="8" width="320" height="182" rx="8" fill="#eef4ff" stroke="#5b8cff" stroke-dasharray="5,3"/>
+  <text x="20" y="25" font-size="9.5" fill="#284c96" font-weight="700">WRITE DOMAIN — wr_clk (50 MHz) / wr_rst</text>
+
+  <rect x="372" y="8" width="320" height="182" rx="8" fill="#ecfaf5" stroke="#2ab79a" stroke-dasharray="5,3"/>
+  <text x="384" y="25" font-size="9.5" fill="#176e5c" font-weight="700">READ DOMAIN — rd_clk (12.5 MHz) / rd_rst</text>
+
+  <!-- Shared memory -->
+  <rect x="292" y="38" width="116" height="58" rx="6" fill="#23304d" stroke="#162036"/>
+  <text x="350" y="61" font-size="10.2" text-anchor="middle" fill="#fff" font-weight="700">Dual-Port Mem</text>
+  <text x="350" y="77" font-size="8.5" text-anchor="middle" fill="#b7ccf7">8 × 8-bit array</text>
+  <text x="350" y="89" font-size="7.5" text-anchor="middle" fill="#8caae6">mem[waddr] / mem[raddr]</text>
+
+  <!-- Write logic -->
+  <rect x="24" y="42" width="118" height="48" rx="6" fill="#ffffff" stroke="#5b8cff"/>
+  <text x="83" y="62" font-size="9.5" text-anchor="middle" font-weight="700" fill="#1d2f5e">wr_bin → wr_gray</text>
+  <text x="83" y="77" font-size="8" text-anchor="middle" fill="#4a5f91">full_next comparator</text>
+
+  <rect x="166" y="42" width="102" height="48" rx="6" fill="#ffffff" stroke="#5b8cff"/>
+  <text x="217" y="62" font-size="9.5" text-anchor="middle" font-weight="700" fill="#1d2f5e">Write Enable</text>
+  <text x="217" y="77" font-size="8" text-anchor="middle" fill="#4a5f91">wr_en &amp;&amp; !full</text>
+
+  <!-- Read logic -->
+  <rect x="432" y="42" width="102" height="48" rx="6" fill="#ffffff" stroke="#2ab79a"/>
+  <text x="483" y="62" font-size="9.5" text-anchor="middle" font-weight="700" fill="#154a3f">Read Data</text>
+  <text x="483" y="77" font-size="8" text-anchor="middle" fill="#2f7062">rd_en &amp;&amp; !empty</text>
+
+  <rect x="558" y="42" width="118" height="48" rx="6" fill="#ffffff" stroke="#2ab79a"/>
+  <text x="617" y="62" font-size="9.5" text-anchor="middle" font-weight="700" fill="#154a3f">rd_bin → rd_gray</text>
+  <text x="617" y="77" font-size="8" text-anchor="middle" fill="#2f7062">empty_next comparator</text>
+
+  <!-- 2-FF Synchronizers -->
+  <rect x="128" y="118" width="124" height="42" rx="6" fill="#fff4e0" stroke="#e09b3d"/>
+  <text x="190" y="136" font-size="9" text-anchor="middle" font-weight="700" fill="#633f09">2-FF Sync (wr_clk)</text>
+  <text x="190" y="150" font-size="7.8" text-anchor="middle" fill="#7d5418">rd_gray_s1 → rd_gray_s2</text>
+
+  <rect x="448" y="118" width="124" height="42" rx="6" fill="#fff4e0" stroke="#e09b3d"/>
+  <text x="510" y="136" font-size="9" text-anchor="middle" font-weight="700" fill="#633f09">2-FF Sync (rd_clk)</text>
+  <text x="510" y="150" font-size="7.8" text-anchor="middle" fill="#7d5418">wr_gray_s1 → wr_gray_s2</text>
+
+  <!-- Arrows -->
+  <line x1="142" y1="66" x2="164" y2="66" stroke="#2c4a52" stroke-width="1.4" marker-end="url(#ar)"/>
+  <line x1="268" y1="66" x2="290" y2="66" stroke="#2c4a52" stroke-width="1.4" marker-end="url(#ar)"/>
+  <line x1="408" y1="66" x2="430" y2="66" stroke="#2c4a52" stroke-width="1.4" marker-end="url(#ar)"/>
+  <line x1="534" y1="66" x2="556" y2="66" stroke="#2c4a52" stroke-width="1.4" marker-end="url(#ar)"/>
+
+  <!-- Crossing paths -->
+  <path d="M83 90 L83 111 L446 111 L446 139" fill="none" stroke="#5b8cff" stroke-width="1.5" marker-end="url(#ar)"/>
+  <text x="350" y="108" font-size="7.5" text-anchor="middle" fill="#284c96" font-weight="600">wr_gray (Gray coded!)</text>
+  <path d="M572 139 L617 139 L617 92" fill="none" stroke="#2ab79a" stroke-width="1.5" marker-end="url(#ar)"/>
+
+  <path d="M617 90 L617 175 L254 175 L254 139 L252 139" fill="none" stroke="#2ab79a" stroke-width="1.5"/>
+  <path d="M254 139 L254 139" fill="none"/>
+  <line x1="270" y1="139" x2="254" y2="139" stroke="#2ab79a" stroke-width="1.5" marker-end="url(#ar)"/>
+  <text x="350" y="171" font-size="7.5" text-anchor="middle" fill="#176e5c" font-weight="600">rd_gray (Gray coded!)</text>
+  <path d="M128 139 L55 139 L55 92" fill="none" stroke="#5b8cff" stroke-width="1.5" marker-end="url(#ar)"/>
+</svg>
+</div>
+
+<h2>3. DE10-Lite Operation Guide</h2>
+<table>
+  <tr><th>Control / Indicator</th><th>Function</th></tr>
+  <tr><td><code>SW[0] = 0</code></td><td><strong>Fast BIST Mode:</strong> writes at <code>50 MHz</code>, reads at <code>12.5 MHz</code> continuously, checks every byte</td></tr>
+  <tr><td><code>SW[0] = 1</code></td><td><strong>Slow Visual Mode:</strong> <code>SW[1]=1</code> pushes every <code>0.5 s</code>; <code>SW[2]=1</code> pops every <code>1.0 s</code></td></tr>
+  <tr><td><code>KEY[0]</code></td><td>Active-LOW reset (synchronized separately into both clock domains)</td></tr>
+  <tr><td><code>HEX5..HEX4</code></td><td>Error count — <strong><code>00</code></strong> confirms zero CDC corruption</td></tr>
+  <tr><td><code>HEX3..HEX2</code></td><td>Last byte read (blurs to <code>88</code> at 12.5 MHz in Fast Mode; steps slowly in Slow Mode)</td></tr>
+  <tr><td><code>HEX0</code> &amp; <code>LEDR[8:5]</code></td><td>Current FIFO fill level (<code>0</code>–<code>8</code>)</td></tr>
+  <tr><td><code>LEDR[3]</code> / <code>LEDR[2]</code></td><td><code>FULL</code> flag / <code>EMPTY</code> flag</td></tr>
+  <tr><td><code>LEDR[1]</code> / <code>LEDR[0]</code></td><td><code>ERROR</code> flag / <strong><code>PASS</code> flag</strong> (solid ON when <code>err_cnt == 0</code>)</td></tr>
+  <tr><td><code>LEDR[9]</code></td><td><code>1 Hz</code> heartbeat LED</td></tr>
+</table>
+
+<div class="page-break"></div>
+
+<h2>4. Problems Faced &amp; How We Solved Them (Interview Story)</h2>
+
+<div class="issue">
+  <div class="tag">Problem 1 — Async Reset Glitch &amp; Clock-Domain Skew (Hardware Failure!)</div>
+  <p><strong>Symptom:</strong> Our first version passed <strong>66/66 checks in ModelSim</strong>, yet on real DE10-Lite hardware, Fast CDC mode showed <strong><code>LEDR[0]</code> (<code>PASS</code>) LOW</strong>.</p>
+  <p><strong>Root Cause:</strong> Three real-silicon CDC mistakes in the wrapper:</p>
+  <ol>
+    <li><code>KEY[0]</code> asynchronously reset <code>rd_div</code> (the counter generating <code>rd_clk</code>), which can create a <strong>glitch pulse on <code>rd_clk</code></strong>.</li>
+    <li>A single raw async reset fed both <code>wr_clk</code> and <code>rd_clk</code> domains directly — if reset de-asserts near a clock edge, one domain wakes up a cycle before the other and the first byte goes out of sync.</li>
+    <li>Slide switches (<code>SW[2:0]</code>) entered both clock domains without 2-FF synchronizers.</li>
+  </ol>
+</div>
+
+<div class="fix">
+  <div class="tag">Solution 1 — Industry-Standard Reset &amp; Input Synchronizers</div>
+  <p>Refactored <code>async_fifo.v</code> to accept separate <strong><code>wr_rst</code> and <code>rd_rst</code></strong> ports. Made <code>rd_div</code> <strong>free-running</strong> (never reset by <code>KEY[0]</code>). Added <strong>2-FF reset synchronizers</strong> (async assert, synchronous deassert) per clock domain, <strong>2-FF switch synchronizers</strong> on <code>SW[2:0]</code>, and a 32-cycle startup hold-off before enabling writes. Re-verified in ModelSim with mid-cycle async reset releases and mid-flight <code>SW[0]</code> toggles (<code>err_cnt = 0</code>). Quartus Metastability Report jumped from 8 to <strong>14 verified 2-FF synchronizer chains</strong> with clean recovery/removal slack!</p>
+</div>
+
+<div class="issue">
+  <div class="tag">Problem 2 — Confusing Fast-Mode 7-Segment Output ("88" and "8")</div>
+  <p><strong>Symptom:</strong> In Fast CDC mode, <code>HEX3–HEX2</code> showed solid <strong><code>88</code></strong> and <code>HEX0</code> stayed locked at <strong><code>8</code></strong>.</p>
+</div>
+
+<div class="fix">
+  <div class="tag">Solution 2 — Explaining Physics &amp; Adding Slow Visual Mode</div>
+  <p>This is actually <em>proof</em> the design works: <code>last_rd</code> updates at <code>12.5 million bytes/s</code>, so all 7 segments appear lit (<code>88</code>), and <code>wr_clk</code> (<code>50 MHz</code>) is 4× faster than <code>rd_clk</code> (<code>12.5 MHz</code>), keeping the 8-entry FIFO full (<code>HEX0 = 8</code>, <code>LEDR[3] = FULL</code>) with backpressure working cleanly. Slow Visual Mode (<code>SW[0] = 1</code>) lets anyone watch single bytes fill and drain cleanly for demos and videos.</p>
+</div>
+
+<h2>5. Verification, CDC &amp; Timing Results</h2>
+<table>
+  <tr><th>Metric</th><th>Result</th><th>Details</th></tr>
+  <tr><td>ModelSim (<code>fifo_tb.sv</code>)</td><td><strong>66 PASSED, 0 FAILED</strong></td><td><code>50 MHz</code> vs <code>18.5 MHz</code> unrelated clocks • scoreboard + overflow test</td></tr>
+  <tr><td>Gray-Code Property Check</td><td><strong>0 Violations</strong></td><td>Verified ≤ 1 bit flips per pointer transition in both domains</td></tr>
+  <tr><td>Quartus Logic Elements</td><td><strong>355 / 49,760 (&lt; 1%)</strong></td><td>209 registers • MAX 10 <code>10M50DAF484C7G</code></td></tr>
+  <tr><td>Metastability Report</td><td><strong>14 Sync Chains</strong></td><td>8 pointer + 4 switch + 2 reset chains • min 2 FFs • <code>37.045 ns</code> settling</td></tr>
+  <tr><td>Setup Slack (Slow 0°C)</td><td><strong>+14.5 ns / +71.0 ns</strong></td><td><code>wr_clk</code> (50 MHz) / <code>rd_clk</code> (12.5 MHz) • <code>TNS = 0.000</code></td></tr>
+  <tr><td>Recovery / Removal Slack</td><td><strong>+18.98 ns / +0.41 ns</strong></td><td>Timing Analyzer: <code>0 errors, 0 warnings</code> (fully constrained)</td></tr>
+</table>
+
+<h2>6. Interview Q&amp;A Cheat Sheet</h2>
+<div class="qa"><strong>Q: Why Gray code instead of binary for pointers across clocks?</strong><br>
+In binary, incrementing <code>0111 → 1000</code> flips 4 bits simultaneously. If the other clock samples during transition, it can capture garbage like <code>1111</code> or <code>0000</code>. Gray code changes only <strong>1 bit per increment</strong>, so a metastable sample reads at worst either the old or new pointer — never a corrupted address.</div>
+<div class="qa"><strong>Q: How do you tell FULL from EMPTY if both pointers wrap?</strong><br>
+Pointers use <strong>1 extra MSB</strong> (<code>ADDR_BITS + 1</code>). <code>EMPTY</code> occurs when Gray pointers are identical. <code>FULL</code> occurs when the <strong>top 2 bits</strong> of Gray pointers differ and all lower bits match (equivalent to binary pointers having opposite MSBs and equal lower address bits).</div>
+<div class="qa"><strong>Q: Why use <code>set_clock_groups -asynchronous</code> in the <code>.sdc</code>?</strong><br>
+Because <code>wr_clk</code> and <code>rd_clk</code> are separate domains protected by Gray-code 2-FF synchronizers. Asking Static Timing Analysis to close single-cycle setup/hold between unrelated clocks creates fake violations; asynchronous clock groups let STA focus on real intra-domain paths and reset recovery/removal.</div>
+
+</body>
+</html>
