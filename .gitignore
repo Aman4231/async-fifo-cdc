@@ -35,3 +35,16 @@ vsim.wlf
 # OS files
 Thumbs.db
 .DS_Store
+
+# Local simulator and regression artifacts
+xsim.dir/
+xsim.covdb/
+.Xil/
+*.wdb
+*.jou
+*.pb
+*.log
+__pycache__/
+regression.html
+work/
+*.wlf
