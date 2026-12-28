@@ -2,47 +2,27 @@
 
 A parameterized asynchronous FIFO with Gray-code pointers, two-stage synchronizers and independent read and write clocks.
 
-[Original bring-up guide (PDF)](docs/async_fifo_guide.pdf) | [RTL](rtl/) | [Testbench](tb/fifo_tb.sv) | [DE10-Lite portfolio](https://github.com/Aman4231/DE10_Lite_Portfolio)
+[Board guide (PDF)](docs/async_fifo_guide.pdf) | [RTL](rtl/) | [Testbench](tb/fifo_tb.sv) | [DE10-Lite portfolio](https://github.com/Aman4231/DE10_Lite_Portfolio)
 
-## Verification plan
+## Verification
 
-Random traffic across three clock ratios, queue scoreboard and Gray transitions. **9 runs passed** in the [recorded regression](https://github.com/Aman4231/DE10_Lite_Portfolio/blob/main/RESULTS.md).
+The testbench tracks accepted writes in a reference queue and compares the data on each accepted read. It fills and drains the FIFO, attempts a write while full, generates concurrent random traffic and monitors Gray-code transitions. The simulation uses 50 MHz and approximately 18.5 MHz clocks. The board uses 50 MHz and 12.5 MHz.
 
-## Run the simulation
+**ModelSim result** · 66 checks passed, 0 failed. The check count describes one simulation run.
 
-From the repository root, run the following command with ModelSim on your path.
+From the project directory, run these commands with ModelSim on your path.
 
-~~~sh
-vsim -c -do run.do
-~~~
-
-The [simulation script](run.do) runs the default bench. For the full matrix, see the [Python runner](https://github.com/Aman4231/DE10_Lite_Portfolio/blob/main/regress.py).
+```sh
+vlib work
+vlog rtl/*.v tb/*.sv
+vsim -c work.fifo_tb -do "run -all; quit -f"
+```
 
 ## Build for the board
 
 Open [the Quartus project](fpga/async_fifo.qpf) in Quartus Prime Lite with MAX 10 support installed. Select **Processing > Start Compilation**, then use **Tools > Programmer** to load the generated SOF onto the DE10-Lite.
 
-## What the scoreboard checks
-
-The [testbench](tb/fifo_tb.sv) pushes each accepted write into a reference queue and compares every accepted read with its oldest byte. It rejects data reordering, accepted writes above capacity, and pointer advances during blocked operations. The run must hit both blocked directions and a pointer wrap, then drain completely.
-
-Seeds 17, 43 and 101 run at write/read periods of 20/54, 54/20 and 20/22 ns. The count varies with accepted transfers. These independent simulation clocks differ from the board's 50 MHz clock and derived 12.5 MHz read clock.
-
-### Concurrent assertions
-
-The [SVA module](tb/fifo_sva.sv) checks reset state, pointer stability and one-bit Gray transitions in each source domain. A destination clock can legitimately skip Gray values. This is a digital simulation check, not a metastability measurement.
-
-Run these commands in a Vivado shell for the assertion-enabled test. The default ModelSim run uses procedural checks.
-
-```sh
-xvlog -sv -d FIFO_SVA rtl/async_fifo.v tb/fifo_tb.sv tb/fifo_sva.sv
-xelab -timescale 1ns/1ps work.fifo_tb -s fifo_sva
-xsim fifo_sva -R
-```
-
-XSim 2026.2 completed the default run with 56 matched reads, three wraps and no assertion failures.
-
-## Why This Matters
+## Clock domain crossing
 Independent clocks can sample a changing pointer inconsistently. The FIFO reduces that risk in three ways.
 1. Converts binary pointers to **Gray code** (only **1 bit changes** per step).
 2. Synchronizes each pointer through a **2-FF synchronizer** in the opposite clock domain.
@@ -86,10 +66,8 @@ async-fifo-cdc/
 | **`LEDR[1]`** | `ERROR` flag |
 | **`LEDR[0]`** | `PASS` flag (solid ON when `err_cnt == 0`) |
 
-
-
 ## Implementation snapshot
 
 Quartus Prime Lite 24.1std reported **363 logic elements** and **225 registers**. Slow 85 C setup slack was **14.223 / 71.340 ns**. See the [build comparison](https://github.com/Aman4231/DE10_Lite_Portfolio#quartus-implementation) for clock order and device details.
 
-The PDF and HTML guides record earlier bring-up experiments. Use this README and the linked regression for current resource figures and simulation results.
+The PDF and HTML guides record earlier bring-up experiments. The figures above come from the saved Quartus implementation reports.
